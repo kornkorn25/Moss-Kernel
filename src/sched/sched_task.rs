@@ -138,6 +138,20 @@ impl SchedulableTask {
         self.exec_start = None;
     }
 
+    /// Round-Robin tick: returns `true` when the task's real-time slice has
+    /// expired.  Unlike the EEVDF `tick()`, this does not update any virtual
+    /// time fields – it only measures wall-clock elapsed time.
+    #[cfg(feature = "rr-sched")]
+    pub fn tick_rr(&self, now: Instant) -> bool {
+        match self.exec_start {
+            Some(start) => {
+                let elapsed_ns = (now - start).as_nanos();
+                elapsed_ns >= DEFAULT_TIME_SLICE.as_nanos()
+            }
+            None => false,
+        }
+    }
+
     /// Setup task accounting info such that it is about to be executed.
     pub fn about_to_execute(&mut self, now: Instant) {
         self.exec_start = Some(now);

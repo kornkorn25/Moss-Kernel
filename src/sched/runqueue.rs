@@ -153,6 +153,42 @@ impl RunQueue {
         best_queued_desc
     }
 
+    /// Round-Robin task selection: returns the descriptor of the task that has
+    /// been waiting the longest (measured by `exec_start`).
+    ///
+    /// Tasks that have never executed (`exec_start == None`) are considered
+    /// oldest and are always preferred over tasks that have run before.  Among
+    /// tasks that have run, the one with the earliest `exec_start` is chosen,
+    /// giving every task a guaranteed turn before any task runs twice.
+    #[cfg(feature = "rr-sched")]
+    pub fn find_next_runnable_desc_rr(&self) -> TaskDescriptor {
+        use crate::process::TaskState;
+
+        let best = self
+            .queue
+            .iter()
+            .filter(|(_, task)| {
+                !task.is_idle_task()
+                    && matches!(
+                        *task.state.lock_save_irq(),
+                        TaskState::Runnable | TaskState::Running
+                    )
+            })
+            .min_by(|(_, t1), (_, t2)| {
+                // None (never run) sorts before Some (has run before), so
+                // brand-new tasks get the CPU first.
+                match (t1.exec_start, t2.exec_start) {
+                    (None, None) => core::cmp::Ordering::Equal,
+                    (None, Some(_)) => core::cmp::Ordering::Less,
+                    (Some(_), None) => core::cmp::Ordering::Greater,
+                    (Some(a), Some(b)) => a.cmp(&b),
+                }
+            })
+            .map(|(d, _)| *d);
+
+        best.unwrap_or_else(|| self.fallback_current_or_idle())
+    }
+
     /// Inserts `task` into this CPU's run-queue.
     pub fn enqueue_task(&mut self, new_task: Box<SchedulableTask>) {
         if !new_task.is_idle_task() {

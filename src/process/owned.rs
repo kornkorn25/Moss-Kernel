@@ -42,6 +42,9 @@ pub struct OwnedTask {
     pub child_tid_ptr: Option<TUA<u32>>,
     pub t_shared: Arc<Task>,
     pub in_syscall: bool,
+    /// Number of the most recently completed syscall for this task. Used by
+    /// the syslog (dmesg) syscall to report "previous syscall" information.
+    pub last_syscall_nr: u32,
 }
 
 unsafe impl Send for OwnedTask {}
@@ -94,6 +97,7 @@ impl OwnedTask {
             child_tid_ptr: None,
             t_shared: Arc::new(task),
             in_syscall: false,
+            last_syscall_nr: 0,
         }
     }
 
@@ -129,6 +133,7 @@ impl OwnedTask {
             child_tid_ptr: None,
             t_shared: Arc::new(task),
             in_syscall: false,
+            last_syscall_nr: 0,
         }
     }
 

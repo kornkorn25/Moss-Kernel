@@ -88,6 +88,7 @@ use crate::{
         },
         threading::{futex::sys_futex, sys_set_robust_list, sys_set_tid_address},
     },
+    kernel::syslog::{record_syscall, sys_syslog},
     sched::{current::current_task, sys_sched_yield},
 };
 use alloc::boxed::Box;
@@ -117,6 +118,16 @@ pub async fn handle_syscall() {
             state.x[5],
         )
     };
+
+    // Level 3: snapshot the previous syscall number *before* updating it.
+    let prev_nr = current_task().last_syscall_nr;
+    // Level 3/4: record the current syscall for future syslog queries.
+    {
+        let pid = current_task().process.tgid.value();
+        record_syscall(nr, pid);
+    }
+    // Update per-task "last syscall" for the next syslog call.
+    current_task().last_syscall_nr = nr;
 
     let res = match nr {
         0x5 => {
@@ -430,6 +441,19 @@ pub async fn handle_syscall() {
                 arg2 as _,
                 TUA::from_value(arg3 as _),
                 TUA::from_value(arg4 as _),
+            )
+            .await
+        }
+        // syslog(int type, char *bufp, int len)
+        // Level 3: prints the previous syscall number to the kernel log.
+        // Level 4: copies the syscall ring-buffer history to user space so
+        //          that `dmesg` can display it.
+        0x74 => {
+            sys_syslog(
+                arg1 as _,
+                UA::from_value(arg2 as _),
+                arg3 as _,
+                prev_nr,
             )
             .await
         }

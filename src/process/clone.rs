@@ -178,6 +178,7 @@ pub async fn sys_clone(
                 last_account: AtomicUsize::new(0),
             }),
             in_syscall: false,
+            last_syscall_nr: 0,
         }
     };
 

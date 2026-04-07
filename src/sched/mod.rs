@@ -265,16 +265,30 @@ impl SchedState {
     fn insert_into_runq(&mut self, mut new_task: Box<SchedulableTask>) {
         let now = now().expect("systimer not running");
 
-        self.advance_vclock(now);
+        #[cfg(not(feature = "rr-sched"))]
+        {
+            self.advance_vclock(now);
+            new_task.inserting_into_runqueue(self.vclock);
 
-        new_task.inserting_into_runqueue(self.vclock);
+            if let Some(current) = self.run_q.current() {
+                // Force a reschedule if idling OR the new task has an earlier
+                // virtual deadline than the current task.
+                if current.is_idle_task() || new_task.v_deadline < current.v_deadline {
+                    self.force_resched = true;
+                }
+            }
+        }
 
-        if let Some(current) = self.run_q.current() {
-            // We force a reschedule if:
-            //
-            // We are currently idling, OR The new task has an earlier deadline
-            // than the current task.
-            if current.is_idle_task() || new_task.v_deadline < current.v_deadline {
+        #[cfg(feature = "rr-sched")]
+        {
+            let _ = now; // suppress unused warning
+            // RR: new tasks have no previous runtime; exec_start stays None so
+            // they are picked before any task that has already run a slice.
+            new_task.exec_start = None;
+
+            // Force a reschedule only when the CPU is currently idle so that a
+            // freshly-woken task gets the CPU promptly.
+            if self.run_q.current().map_or(true, |c| c.is_idle_task()) {
                 self.force_resched = true;
             }
         }
@@ -314,9 +328,16 @@ impl SchedState {
             // scheduler core to see if a real task has arrived.
             if current.is_idle_task() {
                 needs_resched = true;
-            } else if current.tick(now_inst) {
-                // Otherwise, check if the real task expired
-                needs_resched = true;
+            } else {
+                // Check if the current task's time slice has expired.
+                #[cfg(not(feature = "rr-sched"))]
+                if current.tick(now_inst) {
+                    needs_resched = true;
+                }
+                #[cfg(feature = "rr-sched")]
+                if current.tick_rr(now_inst) {
+                    needs_resched = true;
+                }
             }
         } else {
             needs_resched = true;
@@ -335,7 +356,10 @@ impl SchedState {
         self.force_resched = false;
 
         // Select Next Task.
+        #[cfg(not(feature = "rr-sched"))]
         let next_task_desc = self.run_q.find_next_runnable_desc(self.vclock);
+        #[cfg(feature = "rr-sched")]
+        let next_task_desc = self.run_q.find_next_runnable_desc_rr();
 
         match self.run_q.switch_tasks(next_task_desc, now_inst) {
             SwitchResult::AlreadyRunning => {
